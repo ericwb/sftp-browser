@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "SFTP Browser",
+  "version": "0.0.0",
+  "description": "Browse, upload, download and manage files on SSH/SFTP servers in a browser tab.",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArc8ZL517M56ZDNyPCdISv8dI5cPkELT/U7qgQuThGaBTNDUonjK7wrjoG/xioOuOA4G3F7hMkV6+BA2xH6FyUsaM1iBg6zjPFz1izJfnmQNw+wrwQIn7c2uhBboQqLrGcEDmhW8UO3f1BrrLOh32/EEpfFbnmxwJ6gt1S0g0ir13IXRCJuhp2us/31JVDXeH7K7WyKWIC2K6OLuXDOL847D//ehN4bcR4K27RlsL/serBSUpsR+mGqRn6etQLUqevSrKpGWQGOfYezfkPhLJWyqWYI68RQP3/6qjT/7Sk8UOkuUysSJRQ5s02XZR3GCZBI3Y+lKs/G9tx6tnwjzQ6QIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open SFTP Browser",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "omnibox": {
+    "keyword": "sftp"
+  }
+}

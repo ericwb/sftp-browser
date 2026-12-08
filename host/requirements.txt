@@ -1,0 +1,5 @@
+# Minimum versions, not pins, so the helper installs from internal package
+# mirrors that lag behind PyPI. CI tests both these floors
+# (.github/workflows/ci.yml, "minimum dependencies") and the latest releases.
+# 3.4 is the oldest with PKey.from_path and the Terrapin (CVE-2023-48795) fix.
+paramiko>=3.4.0

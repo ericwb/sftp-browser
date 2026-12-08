@@ -1,0 +1,12 @@
+host/.venv/
+host/sftp_browser_host
+host/sftp_browser_host.bat
+host/sftp_browser_host.json
+host/sftp_browser_host.firefox.json
+__pycache__/
+.pytest_cache/
+*.crx
+*.pem
+dist/
+build/
+.venv-dev/

@@ -1,0 +1,239 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - run: pip install flake8
+      - run: flake8 host tests
+
+  extension:
+    name: extension (manifests, web-ext lint, JS tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - name: JS unit tests
+        run: node --test tests/*.test.mjs
+      - name: Build both extensions
+        run: scripts/build.sh
+      - name: Check manifests
+        run: |
+          python3 - <<'PY'
+          import json, os
+          for browser in ("chrome", "firefox"):
+              root = os.path.join("build", browser)
+              m = json.load(open(os.path.join(root, "manifest.json")))
+              assert m["manifest_version"] == 3
+              assert m["version"] == "0.0.0", "versions come from release tags"
+              bg = m["background"]
+              scripts = [bg["service_worker"]] if browser == "chrome" else bg["scripts"]
+              for path in [*scripts, *m["icons"].values(), *m["action"]["default_icon"].values()]:
+                  assert os.path.isfile(os.path.join(root, path)), (browser, path)
+              print(browser, "manifest OK")
+          PY
+      - name: Lint Firefox add-on
+        run: npx --yes web-ext@10.8.0 lint --source-dir build/firefox --warnings-as-errors
+
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.python-version }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r host/requirements.txt pytest
+      # The SFTP server the tests use runs in-process (paramiko), so the
+      # integration tests run on every OS.
+      - name: Run tests
+        run: pytest -v -rs
+
+  minimum-deps:
+    name: test (minimum dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      # Install each requirement at exactly its lower bound (">=" -> "=="),
+      # binary wheels only, as an installer on a locked-down PC would.
+      - name: Install minimum dependencies
+        run: |
+          python -m pip install --upgrade pip
+          sed -n 's/^\([A-Za-z0-9_.-]*\)>=\([^,; ]*\).*/\1==\2/p' host/requirements.txt > min-requirements.txt
+          cat min-requirements.txt
+          pip install --only-binary=:all: -r min-requirements.txt pytest
+          pip list
+      - name: Run tests
+        run: pytest -v -rs tests/test_host.py
+
+  ui:
+    name: ui (Playwright Chromium + Firefox)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r host/requirements.txt pytest playwright
+          python -m playwright install --with-deps chromium firefox
+      - name: Run UI tests
+        env:
+          UI_SHOTS: ui-screenshots
+        run: pytest -v tests/test_ui.py tests/test_chrome_e2e.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ui-screenshots
+          path: ui-screenshots/
+          if-no-files-found: ignore
+
+  install:
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Install helper (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: |
+          ./install.sh --extension-id abcdefghijklmnopabcdefghijklmnop
+          ./install.sh --uninstall
+      # Windows PowerShell 5.1 ("powershell"), which the README tells people
+      # to use, behaves differently from pwsh 7 (e.g. it writes BOMs).
+      - name: Install helper (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          ./install.ps1
+          $keys = @{
+            chrome = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\sftp_browser_host"
+            firefox = "HKCU:\Software\Mozilla\NativeMessagingHosts\sftp_browser_host"
+          }
+          foreach ($browser in $keys.Keys) {
+            $manifest = (Get-ItemProperty -Path $keys[$browser])."(default)"
+            Write-Host "== $browser -> $manifest"
+            Get-Content $manifest
+            # Browsers reject manifests that start with a UTF-8 byte-order mark.
+            $bytes = [System.IO.File]::ReadAllBytes($manifest)
+            if ($bytes[0] -eq 0xEF) { Write-Error "$manifest starts with a byte-order mark"; exit 1 }
+            $json = Get-Content -Raw $manifest | ConvertFrom-Json
+            if ($browser -eq "firefox" -and -not $json.allowed_extensions) { Write-Error "no allowed_extensions"; exit 1 }
+            if ($browser -eq "chrome" -and -not $json.allowed_origins) { Write-Error "no allowed_origins"; exit 1 }
+          }
+          # Send a "hello" through the registered launcher, as the browser would.
+          $launcher = (Get-Content -Raw (Get-ItemProperty -Path $keys.chrome)."(default)" | ConvertFrom-Json).path
+          python -c "import json,struct,subprocess,sys; m=json.dumps({'id':1,'op':'hello'}).encode(); o=subprocess.run([sys.argv[1]],input=struct.pack('@I',len(m))+m,capture_output=True,timeout=60).stdout; n=struct.unpack('@I',o[:4])[0]; r=json.loads(o[4:4+n]); print(r); sys.exit(0 if r['ok'] else 1)" $launcher
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./install.ps1 -Uninstall
+          if (Test-Path $keys.firefox) { Write-Error "uninstall left the Firefox key"; exit 1 }
+
+  # The one-command installers, run exactly as users run them (curl | sh,
+  # irm | iex), against a release built from this commit and served locally.
+  get-helper-dist:
+    name: get-helper (build release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/package.sh 9.9.9
+      - uses: actions/upload-artifact@v7
+        with:
+          name: get-helper-dist
+          path: |
+            dist/sftp-browser-helper-*
+            dist/get-helper.*
+
+  get-helper:
+    name: get-helper (${{ matrix.os }}, ${{ matrix.python }} Python)
+    needs: get-helper-dist
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: [existing, private]
+    runs-on: ${{ matrix.os }}
+    env:
+      SFTP_BROWSER_DOWNLOAD: http://127.0.0.1:8765
+      SFTP_BROWSER_PRIVATE_PYTHON: ${{ matrix.python == 'private' && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - uses: actions/download-artifact@v7
+        with:
+          name: get-helper-dist
+          path: dist
+      - name: Install, check and uninstall (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: |
+          set -o pipefail  # fail when the installer in `curl | sh` fails
+          (cd dist && python -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          for i in $(seq 30); do curl -fs -o /dev/null "$SFTP_BROWSER_DOWNLOAD/" && break; sleep 1; done
+          curl -fsSL "$SFTP_BROWSER_DOWNLOAD/get-helper.sh" | sh
+          if [ "$RUNNER_OS" = macOS ]; then
+            ff="$HOME/Library/Application Support/Mozilla/NativeMessagingHosts/sftp_browser_host.json"
+            chrome="$HOME/Library/Application Support/Google/Chrome/NativeMessagingHosts/sftp_browser_host.json"
+            dest="$HOME/Library/Application Support/SFTP Browser"
+          else
+            ff="$HOME/.mozilla/native-messaging-hosts/sftp_browser_host.json"
+            chrome="$HOME/.config/google-chrome/NativeMessagingHosts/sftp_browser_host.json"
+            dest="$HOME/.local/share/sftp-browser"
+          fi
+          python tests/hello_via_manifest.py "$ff"
+          python tests/hello_via_manifest.py "$chrome"
+          if [ "$SFTP_BROWSER_PRIVATE_PYTHON" = 1 ]; then test -d "$dest/python"; else test ! -e "$dest/python"; fi
+          curl -fsSL "$SFTP_BROWSER_DOWNLOAD/get-helper.sh" | sh -s -- --uninstall
+          test ! -e "$ff" && test ! -e "$dest"
+      - name: Install, check and uninstall (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          Start-Process python -ArgumentList "-m","http.server","8765","--bind","127.0.0.1" -WorkingDirectory dist -WindowStyle Hidden
+          foreach ($i in 1..30) { try { Invoke-WebRequest -UseBasicParsing "$env:SFTP_BROWSER_DOWNLOAD/" | Out-Null; break } catch { Start-Sleep 1 } }
+          irm "$env:SFTP_BROWSER_DOWNLOAD/get-helper.ps1" | iex
+          foreach ($key in "HKCU:\Software\Mozilla\NativeMessagingHosts\sftp_browser_host",
+                           "HKCU:\Software\Google\Chrome\NativeMessagingHosts\sftp_browser_host") {
+            python tests/hello_via_manifest.py (Get-ItemProperty -Path $key)."(default)"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          $dest = Join-Path $env:LOCALAPPDATA "SFTP Browser"
+          if (($env:SFTP_BROWSER_PRIVATE_PYTHON -eq "1") -ne (Test-Path (Join-Path $dest "python"))) { Write-Error "private Python mismatch"; exit 1 }
+          $env:SFTP_BROWSER_UNINSTALL = "1"
+          irm "$env:SFTP_BROWSER_DOWNLOAD/get-helper.ps1" | iex
+          if (Test-Path "HKCU:\Software\Mozilla\NativeMessagingHosts\sftp_browser_host") { Write-Error "uninstall left the Firefox key"; exit 1 }
+          if (Test-Path $dest) { Write-Error "uninstall left $dest"; exit 1 }

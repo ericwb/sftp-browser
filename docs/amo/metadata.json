@@ -1,0 +1,17 @@
+{
+  "categories": {
+    "firefox": ["web-development"]
+  },
+  "summary": {
+    "en-US": "Browse, upload, download and manage files on SSH/SFTP servers in a tab: folder tree, previews, text editing, permissions. Host keys are checked like ssh does."
+  },
+  "homepage": {
+    "en-US": "https://github.com/ericwb/sftp-browser"
+  },
+  "support_url": {
+    "en-US": "https://github.com/ericwb/sftp-browser/issues"
+  },
+  "version": {
+    "license": "Apache-2.0"
+  }
+}
