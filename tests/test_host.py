@@ -317,6 +317,26 @@ def upload(session, path, data, overwrite=False, abort=False):
     return h.handle(session, {"op": "close", "handle": opened["handle"], "abort": abort})
 
 
+@pytest.mark.parametrize("abort_second_first", [False, True])
+def test_overlapping_uploads_have_independent_staging(session, sftp_server, abort_second_first):
+    path = sftp_server["root"] / "home/alice/shared.txt"
+    dest = {"path": "/home/alice/shared.txt"}
+    first = session.open_write(dest)
+    session.write({**first, "data": base64.b64encode(b"first").decode()})
+    second = session.open_write(dest)
+    session.write({**second, "data": base64.b64encode(b"second").decode()})
+
+    if abort_second_first:
+        session.close_handle({**second, "abort": True})
+    session.close_handle(first)
+    if not abort_second_first:
+        session.close_handle({**second, "abort": True})
+
+    assert path.read_bytes() == b"first"
+    assert not any(p.name.endswith(h.PART_SUFFIX) for p in path.parent.iterdir())
+    path.unlink()
+
+
 def test_upload(session, sftp_server):
     root = sftp_server["root"] / "home/alice"
     data = os.urandom(350_000)
