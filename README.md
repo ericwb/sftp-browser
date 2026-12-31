@@ -10,7 +10,9 @@ Chromium-based browsers (Chromium, Microsoft Edge, Brave, Vivaldi).
 - **Download** files, and **upload** them with a button or by dragging them
   onto the list. Transfers show progress and can be cancelled. Uploads go to
   a temporary name first and only replace the real file once complete, so an
-  interrupted upload never leaves a half-written file behind.
+  interrupted upload never leaves a half-written file behind. Replacing an
+  existing file requires the server's `posix-rename@openssh.com` extension.
+  If replacement fails, the original stays in place.
 - **Preview** text files and images, and **edit** text files (up to 1 MiB) in
   place.
 - **New folder, rename, delete** (folders with everything in them, after

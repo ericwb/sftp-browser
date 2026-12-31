@@ -348,6 +348,32 @@ def test_overwrite_keeps_permissions(session, sftp_server):
     path.unlink()
 
 
+def test_failed_replacement_preserves_original(session, sftp_server, monkeypatch):
+    path = sftp_server["root"] / "home/alice/original.txt"
+    path.write_bytes(b"original")
+
+    def fail(*args):
+        raise IOError("rename failed")
+
+    monkeypatch.setattr(session.sftp, "posix_rename", fail)
+    monkeypatch.setattr(session.sftp, "rename", fail)
+    with pytest.raises(h.HostError, match="rename failed"):
+        upload(session, "/home/alice/original.txt", b"replacement", overwrite=True)
+    assert path.read_bytes() == b"original"
+    assert not any(p.name.endswith(h.PART_SUFFIX) for p in path.parent.iterdir())
+    path.unlink()
+
+
+def test_upload_does_not_replace_a_late_arrival(session, sftp_server):
+    path = sftp_server["root"] / "home/alice/late.txt"
+    opened = session.open_write({"path": "/home/alice/late.txt"})
+    path.write_bytes(b"created during upload")
+    with pytest.raises(h.HostError):
+        session.close_handle(opened)
+    assert path.read_bytes() == b"created during upload"
+    path.unlink()
+
+
 def test_mkdir_rename_chmod_remove(session, sftp_server):
     root = sftp_server["root"] / "home/alice"
     e = h.handle(session, {"op": "mkdir", "path": "/home/alice/work"})

@@ -616,7 +616,9 @@ class Session:
             raise HostError(explain_io_error(exc, posixpath.dirname(path) or path))
         handle = uuid.uuid4().hex
         keep_mode = stat.S_IMODE(existing.st_mode) if existing is not None and existing.st_mode else None
-        self.handles[handle] = {"file": f, "mode": "w", "path": path, "part": part, "keepMode": keep_mode}
+        self.handles[handle] = {
+            "file": f, "mode": "w", "path": path, "part": part, "keepMode": keep_mode, "replace": existing is not None,
+        }
         return {"handle": handle}
 
     def write(self, req):
@@ -652,14 +654,11 @@ class Session:
         try:
             if h["keepMode"] is not None:
                 sftp.chmod(h["part"], h["keepMode"])
-            try:
+            # Never unlink the destination. Standard SFTP rename refuses to
+            # replace a file that appeared while the upload was in progress.
+            if h["replace"]:
                 sftp.posix_rename(h["part"], h["path"])
-            except IOError:
-                # No posix-rename@openssh.com: plain SFTP rename won't replace.
-                try:
-                    sftp.remove(h["path"])
-                except IOError:
-                    pass
+            else:
                 sftp.rename(h["part"], h["path"])
         except IOError as exc:
             self._discard(h["part"])
