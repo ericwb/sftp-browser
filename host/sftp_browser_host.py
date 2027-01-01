@@ -608,9 +608,11 @@ class Session:
                 raise HostError("%s is a folder." % path)
             if not overwrite:
                 raise HostError("%s already exists." % path, {"code": "exists", "path": path})
-        part = join(posixpath.dirname(path), "." + posixpath.basename(path) + PART_SUFFIX)
+        # Each transfer owns its staging file, even across browser sessions.
+        part = join(posixpath.dirname(path), "." + uuid.uuid4().hex + PART_SUFFIX)
         try:
-            f = sftp.open(part, "wb")
+            # Paramiko needs both w for writing and x for exclusive creation.
+            f = sftp.open(part, "wxb")
             f.set_pipelined(True)
         except IOError as exc:
             raise HostError(explain_io_error(exc, posixpath.dirname(path) or path))
